@@ -185,6 +185,37 @@ test('an entirely repeated older backup is skipped, not rendered twice', () => {
 });
 
 
+test('fully contained backup stops reading history after the first complete match', () => {
+  const parser = loadParser();
+  let reads = 0;
+  const record = content => ({date: '2017/04/24', item: {type: 'text', time: '08:00', name: 'A', content}});
+  const history = Array.from({length: 10000}, (_, i) => {
+    const value = record(String(i));
+    return {date: value.date, get item() { reads++; return value.item; }};
+  });
+  const incoming = ['0', '1', '2'].map(record);
+  assert.equal(parser.repeatedHistoryPrefix(history, incoming), 3);
+  assert.equal(reads, 3);
+});
+
+test('backup overlap matches direct containment or longest suffix for small sequences', () => {
+  const parser = loadParser();
+  const sequences = [''];
+  for (let n = 1; n <= 5; n++) {
+    for (let i = 0; i < 2 ** n; i++) sequences.push(i.toString(2).padStart(n, '0'));
+  }
+  const rows = value => [...value].map(content => ({date: null, item: {type: 'text', content}}));
+  for (const history of sequences) {
+    for (const incoming of sequences) {
+      let expected = incoming.length;
+      while (expected > 0 && !(expected === incoming.length && history.includes(incoming)) &&
+             !history.endsWith(incoming.slice(0, expected))) expected--;
+      assert.equal(parser.repeatedHistoryPrefix(rows(history), rows(incoming)), expected,
+        history + ' / ' + incoming);
+    }
+  }
+});
+
 test('unterminated leading quote does not absorb later exported messages or dates', () => {
   const parser = loadParser();
   const input = [

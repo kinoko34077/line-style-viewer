@@ -463,17 +463,13 @@ function repeatedHistoryPrefix(history, incoming) {
   }
 
   let matched = 0;
-  let fullyContained = false;
   for (const record of history) {
     const key = recordFingerprint(record);
     while (matched > 0 && key !== keys[matched]) matched = prefix[matched - 1];
     if (key === keys[matched]) matched++;
-    if (matched === keys.length) {
-      fullyContained = true;
-      matched = prefix[matched - 1];
-    }
+    if (matched === keys.length) return keys.length;
   }
-  return fullyContained ? keys.length : matched;
+  return matched;
 }
 
 // Render the same Japanese date-chip notation as the native screenshot,
