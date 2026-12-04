@@ -40,13 +40,15 @@ function sanitize(input){
    seenIds.add(id);
    const type=['text','attachment','date','system','call'].includes(it.type)?it.type:'text';
    const content=String(it.content||'').slice(0,200000);
-   const semantic=classifyEditorEntry(content,type);
    const media=it.media&&allowedMedia.test(it.media.data||'')?{data:it.media.data,mime:String(it.media.mime||''),name:String(it.media.name||'ファイル').slice(0,180)}:null;
    const item={id,
     type,side:['me','you','system'].includes(it.side)?it.side:'you',
     speaker:String(it.speaker??it.name??'').slice(0,100),time:String(it.time||'').slice(0,50),
-    content,media,entryKind:semantic.entryKind,callKind:semantic.callKind,previousType:String(it.previousType||'text'),previousSpeaker:String(it.previousSpeaker||'').slice(0,100)};
-   refreshEntrySemantics(item);
+    content,media,entryKind:'text',callKind:'',previousType:String(it.previousType||'text'),previousSpeaker:String(it.previousSpeaker||'').slice(0,100)};
+   // Date chips retain their original classifier fields; all other entries
+   // already receive their final classification in refreshEntrySemantics.
+   if(type==='date')Object.assign(item,classifyEditorEntry(content,type));
+   else refreshEntrySemantics(item);
    return item;
  });
  normalizeSpeakers(d);
@@ -376,7 +378,17 @@ window.addEventListener?.('beforeunload',event=>{
 });
 const itemById=id=>doc.items.find(i=>i.id===id);
 const peer=()=>peerOf(doc)||'相手';
-const group=()=>doc.mode==='group'||doc.mode==='auto'&&new Set(doc.items.filter(i=>i.side!=='system').map(i=>i.speaker).filter(Boolean)).size>=3;
+function group(){
+ if(doc.mode==='group')return true;
+ if(doc.mode!=='auto')return false;
+ const speakers=new Set();
+ for(const item of doc.items){
+  if(item.side==='system'||!item.speaker)continue;
+  speakers.add(item.speaker);
+  if(speakers.size>=3)return true;
+ }
+ return false;
+}
 const avatar=speaker=>doc.participants.find(p=>p.name===speaker)?.avatar||'./default/default-icon.png';
 function mediaKind(it){
  // An absent sticker is NOT a missing photograph. Preserve the original
