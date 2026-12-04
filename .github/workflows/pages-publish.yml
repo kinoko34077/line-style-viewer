@@ -31,7 +31,7 @@ jobs:
       - name: Stage only static public application assets
         run: |
           mkdir -p _site
-          cp index.html script.js editor.js txt-export.js style.css editor.css _site/
+          cp index.html script.js editor.js txt-export.js style.css editor.css icon.svg _site/
           cp -R default _site/
           mkdir -p _site/visual-editor-platform
           cp visual-editor-platform/{core,dom-adapter,model-adapter,profiles,export,ui,site-profile}.mjs _site/visual-editor-platform/
@@ -39,6 +39,7 @@ jobs:
           test -s _site/visual-editor-platform/export.mjs
           touch _site/.nojekyll
           test -f _site/index.html
+          test -s _site/icon.svg
           test -f _site/txt-export.js
       - name: Configure GitHub Pages
         uses: actions/configure-pages@v5
@@ -58,6 +59,9 @@ jobs:
           for attempt in $(seq 1 18); do
             if curl --fail --silent --show-error --location --max-time 20 "$site/" -o /tmp/line-index.html &&
                grep -q 'txt-export.js' /tmp/line-index.html &&
+               grep -q 'href="./icon.svg"' /tmp/line-index.html &&
+               curl --fail --silent --show-error --location --max-time 20 "$site/icon.svg" -o /tmp/line-icon.svg &&
+               cmp -s icon.svg /tmp/line-icon.svg &&
                curl --fail --silent --show-error --location --max-time 20 "$site/txt-export.js" -o /tmp/line-txt-export.js &&
                grep -q 'createLineTxt' /tmp/line-txt-export.js &&
                curl --fail --silent --show-error --location --max-time 20 "$site/visual-editor-platform/site-profile.mjs" -o /tmp/line-ve-profile.mjs &&
