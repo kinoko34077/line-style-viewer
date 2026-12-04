@@ -108,3 +108,63 @@ test('explicit legacy call type retains card identity with provider-specific tex
  assert.match(chat.innerHTML,/class="call-card"/);
  assert.match(chat.innerHTML,/独自形式の通話履歴/);
 });
+
+test('editor import classifies each row once and stops auto group detection at the third speaker',()=>{
+ const {ctx,chat}=load();
+ chat.addEventListener=()=>{};
+ ctx.document.documentElement={style:{setProperty(){}},dataset:{}};
+ ctx.document.addEventListener=()=>{};
+ ctx.window={};
+ ctx.setTimeout=()=>0;
+ ctx.clearTimeout=()=>{};
+ // Use the real classifier and editor, recording calls without replacing
+ // their behavior. Persistence timers are not under test in this VM.
+ vm.runInContext(`
+   const originalClassifier=classifyEntry;
+   let classifications=0, groupAdds=0, measureGroup=false;
+   classifyEntry=(...args)=>{classifications++;return originalClassifier(...args);};
+   const originalSetAdd=Set.prototype.add;
+   Set.prototype.add=function(value){
+     if(measureGroup)groupAdds++;
+     return originalSetAdd.call(this,value);
+   };
+ `,ctx);
+ vm.runInContext(fs.readFileSync(path.join(ROOT,'editor.js'),'utf8'),ctx);
+ const editor=ctx.window.talkEditor;
+ const items=[
+  {id:'id-0',type:'date',side:'system',speaker:'',content:'2026/12/04(金)'},
+  {id:'id-1',type:'text',side:'me',speaker:'A',content:'ordinary'},
+  {id:'id-2',type:'call',side:'you',speaker:'B',content:'独自形式の通話履歴'},
+  {id:'id-3',type:'text',side:'you',speaker:'C',content:'[任意のイベント]'},
+  {id:'id-4',type:'text',side:'you',speaker:'B',content:'plain',media:{
+    data:'data:image/png;base64,AA==',mime:'image/png',name:'sample.png'}},
+  {id:'id-5',type:'date',side:'system',speaker:'',content:'[写真]'},
+  ...Array.from({length:2994},(_,i)=>({id:'tail-'+i,type:'text',side:'you',
+    speaker:'B',content:'message',time:'12:00'}))
+ ];
+ editor.replaceProject({version:1,title:'test',self:'A',mode:'auto',
+   participants:[{name:'A'},{name:'B'},{name:'C'}],items});
+ assert.equal(vm.runInContext('classifications',ctx),3000);
+ const result=normalize(editor.getProject());
+ assert.equal(result.items.length,3000);
+ assert.deepEqual(result.items.slice(0,6).map(i=>[i.type,i.entryKind,i.callKind]),[
+   ['date','text',''],['text','text',''],['call','call',''],
+   ['text','annotation',''],['attachment','media',''],['date','media','']
+ ]);
+ assert.match(chat.innerHTML,/class="sender-name"/);
+ function renderAdds(){
+   vm.runInContext('groupAdds=0;measureGroup=true',ctx);
+   try{editor.render();return vm.runInContext('groupAdds',ctx);}
+   finally{vm.runInContext('measureGroup=false',ctx);}
+ }
+ assert.equal(renderAdds(),3);
+ editor.setIdentityAndMode('A','direct');
+ assert.equal(renderAdds(),0);
+ assert.doesNotMatch(chat.innerHTML,/class="sender-name"/);
+ editor.setIdentityAndMode('A','group');
+ assert.equal(renderAdds(),0);
+ assert.match(chat.innerHTML,/class="sender-name"/);
+ // Only two nonempty non-system speakers: auto remains direct.
+ editor.replaceProject({...result,mode:'auto',items:result.items.filter(i=>i.speaker!=='C')});
+ assert.doesNotMatch(chat.innerHTML,/class="sender-name"/);
+});
