@@ -76,6 +76,7 @@ function ensurePeer(d,preferred=''){
  d.participants.push({name,avatar:''});return name;
 }
 function normalizeSpeakers(d){
+ const names=new Set(d.participants.map(p=>p.name));
  for(const it of d.items){
   if(it.side==='system'||it.type==='system'||it.type==='date'){
    if(it.speaker&&it.speaker!==d.self&&!it.previousSpeaker)it.previousSpeaker=it.speaker;
@@ -85,10 +86,11 @@ function normalizeSpeakers(d){
    if(it.speaker&&it.speaker!==d.self)it.previousSpeaker=it.speaker;
    it.speaker=d.self;continue;
   }
-  if(it.speaker===d.self)it.speaker=ensurePeer(d,it.previousSpeaker);
+  if(it.speaker===d.self){it.speaker=ensurePeer(d,it.previousSpeaker);names.add(it.speaker);}
   if(!it.speaker&&it.previousSpeaker)it.speaker=peerOf(d,it.previousSpeaker)||'';
-  if(it.speaker&&!d.participants.some(p=>p.name===it.speaker)&&d.participants.length<150)
-   d.participants.push({name:it.speaker,avatar:''});
+  if(it.speaker&&!names.has(it.speaker)&&d.participants.length<150){
+   d.participants.push({name:it.speaker,avatar:''});names.add(it.speaker);
+  }
  }
 }
 function status(s,error=false){

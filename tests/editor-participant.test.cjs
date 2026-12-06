@@ -140,3 +140,29 @@ test('when both cache writes fail, unsaved warning remains active',async()=>{
  assert.equal(unloadProbe(v).prevented,true);
  assert.match(v.controls.editorErrorToast.textContent,/自動保存ができません/);
 });
+
+test('normalization registers a newly encountered speaker once and reuses the preferred peer',()=>{
+ const v=creator(),d=base();
+ d.participants=[{name:'Alice',avatar:''}];
+ d.items=[speaker('aaa','you','Alice'),speaker('bbb','you','相手'),speaker('ccc','you','New'),
+  {...speaker('ddd','you','Alice'),previousSpeaker:'New'},speaker('eee','you','New'),
+  {...speaker('fff','you',''),previousSpeaker:'New'}];
+ v.replace(d);
+ const p=v.project();
+ assert.deepEqual(Array.from(p.participants,p=>p.name),['Alice','相手','New']);
+ assert.deepEqual(Array.from(p.items,i=>i.speaker),['相手','相手','New','New','New','New']);
+ v.replace(p);
+ assert.deepEqual(Array.from(v.project().participants,p=>p.name),['Alice','相手','New']);
+});
+test('normalization keeps the participant cap and preserves unlisted speaker text',()=>{
+ const v=creator(),d=base();
+ d.participants=[{name:'Alice',avatar:''},...Array.from({length:148},(_,i)=>({name:'P'+i,avatar:''}))];
+ d.items=[speaker('aaa','you','New'),speaker('bbb','you','Other'),speaker('ccc','you','New'),
+  {...speaker('ddd','you','Alice'),previousSpeaker:'New'},speaker('eee','you','')];
+ v.replace(d);
+ const p=v.project();
+ assert.equal(p.participants.length,150);
+ assert.equal(p.participants.at(-1).name,'New');
+ assert.equal(p.participants.some(p=>p.name==='Other'),false);
+ assert.deepEqual(Array.from(p.items,i=>i.speaker),['New','Other','New','New','']);
+});
