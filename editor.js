@@ -292,8 +292,11 @@ let saveQueue=Promise.resolve();
 function schedule(){
  const n=++dbCounter;
  clearTimeout(timer);
- timer=setTimeout(async()=>{
+ timer=setTimeout(()=>persistScheduled(n),450);
+}
+async function persistScheduled(n){
   if(n!==dbCounter)return;
+  clearTimeout(timer);timer=undefined;
   const data=snapshot();
   saveQueue=saveQueue.catch(()=>{}).then(()=>{
    if(n!==dbCounter)return;
@@ -325,7 +328,6 @@ function schedule(){
    try{if(data.length>1600000)throw Error('容量超過');localStorage.setItem('line-style-editor-cache-backup',data);lastPersistedCounter=n;status('簡易キャッシュに自動保存しました');}
    catch{status('自動保存ができません。右上の保存でJSONを書き出してください',true);}
   }
- },450);
 }
 async function restore(){
  const version=dbCounter;
@@ -659,12 +661,12 @@ on('inlineMediaInput','change',async e=>{
  }catch(err){status('素材読込に失敗: '+err.message,true);}
  e.target.value='';
 });
-let focusStart=new WeakMap(),typingTimer;
+let focusStart=new WeakMap(),typingTimer,pendingInlineNode;
 const editorNode=el=>el?.matches('[data-edit-body],[data-edit-time]');
 function readEdit(el){return el.hasAttribute('data-edit-body')?el.innerText.replace(/\r/g,'').replace(/\n$/,''):el.value;}
 function flush(el,withoutRender=false){
  if(!editorNode(el))return;
- inlineEditPending=false;
+ inlineEditPending=false;pendingInlineNode=undefined;
  const id=el.dataset.editBody||el.dataset.editTime,field=el.hasAttribute('data-edit-body')?'content':'time';
  const it=itemById(id);
  let v=readEdit(el);
@@ -702,9 +704,21 @@ transcript.addEventListener('input',e=>{
  if(!editorNode(e.target))return;
  inlineEditPending=true;
  clearTimeout(typingTimer);
- const el=e.target;
+ const el=e.target;pendingInlineNode=el;
  typingTimer=setTimeout(()=>{if(el.isConnected)flush(el,true);},750);
 });
+// A hidden/frozen page may never run its debounce timers. Reuse the ordinary
+// serialized CAS path; this is best-effort, not a guarantee after process kill.
+function persistBeforeHide(){
+ if(inlineEditPending&&pendingInlineNode?.isConnected){
+  clearTimeout(typingTimer);flush(pendingInlineNode,true);
+ }
+ if(timer!==undefined)persistScheduled(dbCounter);
+}
+document.addEventListener('visibilitychange',()=>{
+ if(document.visibilityState==='hidden')persistBeforeHide();
+});
+window.addEventListener?.('pagehide',persistBeforeHide);
 transcript.addEventListener('paste',e=>{
  if(!e.target.matches('[contenteditable]'))return;
  e.preventDefault();
