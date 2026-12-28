@@ -50,6 +50,90 @@ def saved(page, kind):
 def texts(page):
     return page.evaluate("window.talkEditor.getProject().items.map(i=>i.content)")
 
+# Hold only application debounce timers. Real IndexedDB runs normally; this
+# excludes a late 450/750ms timer firing as a false positive for the event.
+HOLD_DEBOUNCE = """() => {
+  const native=window.setTimeout.bind(window);
+  window.setTimeout=(fn,ms,...args)=>native(fn,(ms===450||ms===750)?60000:ms,...args);
+}"""
+READ_PAIR = """async () => {
+  const db=await new Promise((ok,fail)=>{
+    const r=indexedDB.open('line-style-editor-cache',1);
+    r.onsuccess=()=>ok(r.result);r.onerror=()=>fail(r.error);
+  });
+  try{return await new Promise((ok,fail)=>{
+    const tx=db.transaction('document','readonly'),store=tx.objectStore('document');
+    const a=store.get('active'),p=store.get('active-protected'),r=store.get('active-revision');
+    tx.oncomplete=()=>ok([a.result,p.result,r.result]);tx.onabort=()=>fail(tx.error);
+  });}finally{db.close();}
+}"""
+
+def hidden(page):
+    page.evaluate("""() => {
+      Object.defineProperty(document,'visibilityState',{configurable:true,value:'hidden'});
+      document.dispatchEvent(new Event('visibilitychange'));
+    }""")
+
+def pagehide(page):
+    page.evaluate("window.dispatchEvent(new Event('pagehide'))")
+
+def wait_pair(page, expected):
+    # Read storage directly, not the prior success toast. Every read waits for
+    # the actual transaction; held timers cannot cause an accidental pass.
+    for _ in range(100):
+        raw, protected, revision=page.evaluate(READ_PAIR)
+        if raw and raw==protected and revision and [i['content'] for i in json.loads(raw)['items']]==expected:
+            return [raw,protected,revision]
+        page.wait_for_timeout(50)
+    raise AssertionError(f'lifecycle did not persist {expected!r}')
+
+def lifecycle_cache(browser,url):
+    c,page=open_page(browser,url)
+    page.evaluate("window.talkEditor.addItem('text','me','LIFECYCLE-BASE')")
+    base=wait_pair(page,['LIFECYCLE-BASE'])
+    page.evaluate(HOLD_DEBOUNCE)
+    page.evaluate("window.talkEditor.addItem('text','me','HIDDEN-EDIT')")
+    assert page.evaluate(READ_PAIR)==base
+    # Visible transitions must not initiate a write.
+    page.evaluate("""() => {
+      Object.defineProperty(document,'visibilityState',{configurable:true,value:'visible'});
+      document.dispatchEvent(new Event('visibilitychange'));
+    }""")
+    page.wait_for_timeout(150)
+    assert page.evaluate(READ_PAIR)==base
+    hidden(page)
+    current=wait_pair(page,['LIFECYCLE-BASE','HIDDEN-EDIT'])
+    # A subsequent pagehide without edits must not advance the revision.
+    pagehide(page)
+    page.wait_for_timeout(150)
+    assert page.evaluate(READ_PAIR)==current
+    inline=page.locator('[data-edit-body]').first
+    inline.dblclick()
+    inline.evaluate("""el => {el.textContent='INLINE-HIDE';el.dispatchEvent(new Event('input',{bubbles:true}));}""")
+    assert page.evaluate(READ_PAIR)==current
+    pagehide(page)
+    wait_pair(page,['INLINE-HIDE','HIDDEN-EDIT'])
+    c.close()
+    print('LIFECYCLE_HIDDEN_PAGEHIDE_INLINE_PASS',flush=True)
+    # A real competing tab must still win over a stale lifecycle-triggered save.
+    c,first=open_page(browser,url)
+    first.evaluate("window.talkEditor.addItem('text','me','CAS-BASE')")
+    wait_pair(first,['CAS-BASE'])
+    stale=c.new_page()
+    stale.goto(url,wait_until='load')
+    stale.wait_for_function("window.talkEditor?.getProject().items[0]?.content==='CAS-BASE'")
+    first.evaluate("window.talkEditor.addItem('text','me','CAS-LIFECYCLE-WINNER')")
+    winner=wait_pair(first,['CAS-BASE','CAS-LIFECYCLE-WINNER'])
+    stale.evaluate(HOLD_DEBOUNCE)
+    stale.evaluate("window.talkEditor.addItem('text','me','CAS-LIFECYCLE-LOSER')")
+    hidden(stale)
+    stale.wait_for_function("document.querySelector('#sourceStatus')?.textContent.includes('別タブでトークが更新されました')",timeout=5000)
+    assert first.evaluate(READ_PAIR)==winner
+    assert stale.evaluate("localStorage.getItem('line-style-editor-cache-backup')") is None
+    assert texts(stale)==['CAS-BASE','CAS-LIFECYCLE-LOSER']
+    c.close()
+    print('LIFECYCLE_CAS_WINNER_RETAINED_PASS',flush=True)
+
 def main():
     server=ThreadingHTTPServer(("127.0.0.1",0),partial(QuietHandler,directory=str(ROOT)))
     thread=threading.Thread(target=server.serve_forever,daemon=True)
@@ -444,6 +528,7 @@ def main():
             assert warning.evaluate(probe) is True
             print("INTEGRATED_CAS_DIRTY_UNLOAD_PASS",flush=True)
             c.close()
+            lifecycle_cache(browser,url)
             browser.close()
             print("EDITOR_CACHE_CHROME_PASS primary/reload/sequential/legacy/large/fallback/dual-failure/cross-tab-CAS",
                   flush=True)
