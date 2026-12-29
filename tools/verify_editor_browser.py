@@ -60,13 +60,40 @@ def keyboard_reorder(browser,url):
     page.keyboard.press('Shift+ArrowDown')
     assert ids()==['row-bbb','row-ccc','row-aaa'] and focused()=='row-aaa'
     assert project(page)['items'][1]['type']=='date'
-    page.wait_for_function("""async () => {
+    # Require the existing CAS pair and completed read transaction, plus the
+    # app's save acknowledgement (not only the raw request success).
+    expected=project(page)
+    page.wait_for_function("""async expected => {
       const db=await new Promise((ok,fail)=>{const r=indexedDB.open('line-style-editor-cache',1);r.onsuccess=()=>ok(r.result);r.onerror=()=>fail(r.error)});
-      try{return await new Promise((ok,fail)=>{const t=db.transaction('document','readonly'),r=t.objectStore('document').get('active');r.onsuccess=()=>ok(!!r.result&&JSON.parse(r.result).items.map(i=>i.id).join(',')==='row-bbb,row-ccc,row-aaa');r.onerror=()=>fail(r.error)})}finally{db.close()}
-    }""")
-    page.reload(wait_until='load')
-    page.wait_for_function("window.talkEditor?.getProject().items.length===3")
+      try{return await new Promise((ok,fail)=>{
+        const t=db.transaction('document','readonly'),s=t.objectStore('document');
+        const a=s.get('active'),p=s.get('active-protected'),r=s.get('active-revision');
+        t.oncomplete=()=>ok(!!a.result&&a.result===p.result&&!!r.result&&JSON.stringify(JSON.parse(a.result))===JSON.stringify(expected));
+        t.onabort=()=>fail(t.error);
+      })}finally{db.close()}
+    }""",arg=expected)
+    page.wait_for_function("""() => document.querySelector('#sourceStatus').textContent==='ブラウザ内に自動保存しました' &&
+      window.dispatchEvent(new Event('beforeunload',{cancelable:true}))""")
+    try:
+        page.reload(wait_until='load')
+        page.wait_for_function("window.talkEditor?.getProject().items.length===3")
+    except Exception:
+        print("KEYBOARD_RELOAD_DIAGNOSTICS",page.evaluate("""async () => {
+          const names=(await indexedDB.databases()).map(d=>d.name);
+          const info={itemCount:window.talkEditor?.getProject().items.length,
+            status:document.querySelector('#sourceStatus')?.textContent,databases:names};
+          if(!names.includes('line-style-editor-cache'))return info;
+          const db=await new Promise((ok,fail)=>{const r=indexedDB.open('line-style-editor-cache',1);r.onsuccess=()=>ok(r.result);r.onerror=()=>fail(r.error)});
+          try{return await new Promise((ok,fail)=>{
+            const t=db.transaction('document','readonly'),s=t.objectStore('document');
+            const a=s.get('active'),p=s.get('active-protected'),r=s.get('active-revision');
+            t.oncomplete=()=>ok({...info,activeCount:a.result?JSON.parse(a.result).items.length:null,pairEqual:a.result===p.result,revision:!!r.result});
+            t.onabort=()=>fail(t.error);
+          })}finally{db.close()}
+        }"""),flush=True)
+        raise
     assert ids()==['row-bbb','row-ccc','row-aaa']
+    assert project(page)==expected
     # Legacy side normalization is part of pointer semantics even when a
     # drag stays in the same zone and at the same index.
     page.evaluate("""() => window.talkEditor.replaceProject({
