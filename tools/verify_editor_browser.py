@@ -152,7 +152,7 @@ def fallback_icon_privacy(browser,url):
         icons.nth(1).wait_for()
         assert [icons.nth(i).get_attribute("src") for i in range(2)]==[
             "./default/default-icon.png","./icon.svg"]
-        page.wait_for_function("Array.from(document.querySelectorAll('.talk.you img.icon')).every(i=>i.complete)")
+        page.wait_for_function("Array.from(document.querySelectorAll('.talk.you img.icon')).every(i=>i.complete&&i.naturalWidth>0)")
         assert external==[],external
         print("FALLBACK_ICON_PRIVACY_PASS",flush=True)
     finally:
