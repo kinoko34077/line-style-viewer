@@ -13,6 +13,58 @@ class QuietHandler(SimpleHTTPRequestHandler):
 
 def project(page):
     return page.evaluate("window.talkEditor.getProject()")
+def keyboard_reorder(browser,url):
+    context=browser.new_context(viewport={"width":390,"height":844})
+    page=context.new_page()
+    page.goto(url,wait_until="load")
+    page.wait_for_function("!!window.talkEditor")
+    page.evaluate("""() => window.talkEditor.replaceProject({
+      version:1,title:'Keyboard',self:'自分',mode:'direct',participants:[{name:'自分'},{name:'相手'}],
+      items:[{id:'row-aaa',type:'text',side:'you',speaker:'相手',content:'A',time:'12:00'},
+             {id:'row-bbb',type:'text',side:'me',speaker:'自分',content:'B',time:'12:01'},
+             {id:'row-ccc',type:'date',side:'system',content:'2026/12/29(火)'}]
+    })""")
+    row=lambda id:page.locator(f'[data-entry-id="{id}"]')
+    ids=lambda:[i["id"] for i in project(page)["items"]]
+    focused=lambda:page.evaluate("document.activeElement.dataset.entryId")
+    assert page.locator('.editable-entry[tabindex="0"]').count()==1
+    row('row-aaa').focus()
+    page.keyboard.press('ArrowDown');assert focused()=='row-bbb'
+    page.keyboard.press('Shift+ArrowUp')
+    assert ids()==['row-bbb','row-aaa','row-ccc'] and focused()=='row-bbb'
+    page.keyboard.press('Shift+ArrowUp') # no-op at top
+    page.keyboard.press('Control+z')
+    assert ids()==['row-aaa','row-bbb','row-ccc'] and focused()=='row-bbb'
+    page.keyboard.press('Control+Shift+z')
+    assert ids()==['row-bbb','row-aaa','row-ccc'] and focused()=='row-bbb'
+    row('row-aaa').focus()
+    page.keyboard.press('Shift+ArrowRight')
+    it=project(page)['items'][1]
+    assert it['side']=='system' and it['type']=='system' and it['previousSpeaker']=='相手'
+    page.keyboard.press('Shift+ArrowLeft')
+    it=project(page)['items'][1]
+    assert it['side']=='you' and it['type']=='text' and it['speaker']=='相手'
+    assert page.locator('#entryMoveStatus').inner_text()
+    # Focusout can replace the intended target. Keyboard movement must start
+    # from the currently attached row, not the stale DOM node.
+    row('row-bbb').locator('[data-edit-body]').dblclick()
+    page.locator('[data-edit-body="row-bbb"]').fill('B edit')
+    row('row-aaa').focus()
+    page.wait_for_function("document.activeElement.dataset.entryId==='row-aaa'")
+    assert project(page)['items'][0]['content']=='B edit'
+    page.keyboard.press('Shift+ArrowDown')
+    assert ids()==['row-bbb','row-ccc','row-aaa'] and focused()=='row-aaa'
+    assert project(page)['items'][1]['type']=='date'
+    page.wait_for_function("""async () => {
+      const db=await new Promise((ok,fail)=>{const r=indexedDB.open('line-style-editor-cache',1);r.onsuccess=()=>ok(r.result);r.onerror=()=>fail(r.error)});
+      try{return await new Promise((ok,fail)=>{const t=db.transaction('document','readonly'),r=t.objectStore('document').get('active');r.onsuccess=()=>ok(!!r.result&&JSON.parse(r.result).items.map(i=>i.id).join(',')==='row-bbb,row-ccc,row-aaa');r.onerror=()=>fail(r.error)})}finally{db.close()}
+    }""")
+    page.reload(wait_until='load')
+    page.wait_for_function("window.talkEditor?.getProject().items.length===3")
+    assert ids()==['row-bbb','row-ccc','row-aaa']
+    context.close()
+    print("KEYBOARD_REORDER_FOCUS_UNDO_PERSIST_PASS")
+
 def main():
     # A file:// document can get an opaque/ephemeral Chromium origin on reload.
     # Serve the real app on a stable localhost origin as the persistence test does.
@@ -23,6 +75,7 @@ def main():
     url=f"http://127.0.0.1:{server.server_port}/index.html"
     with sync_playwright() as p:
         browser=p.chromium.launch(args=["--no-sandbox","--disable-dev-shm-usage"])
+        keyboard_reorder(browser,url)
         for width in [320,390,768]:
             context=browser.new_context(viewport={"width":width,"height":844},accept_downloads=True)
             page=context.new_page()
