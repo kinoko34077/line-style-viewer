@@ -481,6 +481,20 @@ function displayDateLabel(value, currentYear = new Date().getFullYear()) {
       : `${year}年${Number(month)}月${Number(day)}日${weekday}`);
 }
 
+// A shared path boundary for local assets. Keep existing attachment semantics.
+function isLocalRelativeAsset(value) {
+  return typeof value === 'string' && !value.startsWith('/') &&
+    value.split('/').every(part => part && part !== '.' && part !== '..' && !/[\\:?&#%]/.test(part));
+}
+
+// Preserve parsed icon declarations, but never turn a remote URL into a request.
+function safeIconSource(value) {
+  if (typeof value !== 'string' || !value || value !== value.trim() || /[\u0000-\u001f\u007f]/.test(value)) return '';
+  if (/^data:image\/(?:png|jpeg|gif|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(value)) return value;
+  const relative = value.startsWith('./') ? value.slice(2) : value;
+  return isLocalRelativeAsset(relative) ? value : '';
+}
+
 function renderChat({ meta, items }) {
   const container = document.getElementById('chatContainer');
   const html = [];
@@ -511,7 +525,7 @@ function renderChat({ meta, items }) {
       const isSelf = item.type === 'call' && item.callKind === 'missed' ? false
         : item.type === 'call' && ['unanswered', 'cancelled'].includes(item.callKind) ? true
           : Boolean(meta.user && item.name === meta.user);
-      const icon = meta.icons[item.name] || meta.icons['default'] || './default/default-icon.png';
+      const icon = safeIconSource(meta.icons[item.name]) || safeIconSource(meta.icons['default']) || './default/default-icon.png';
       const safeIcon = escapeHtml(icon);
       const safeTime = escapeHtml(item.time);
       const ordinary = (item.type === 'text' || item.type === 'attachment') &&
@@ -524,8 +538,7 @@ function renderChat({ meta, items }) {
       // Only trusted relative asset names may become browser src attributes.
       // A [https://host/file.png] marker must never trigger a network request.
       const sourceName=/^\[([^\]\n]+\.(?:jpg|jpeg|png|svg|mp4|webm))\]$/i.exec(item.content)?.[1];
-      const localName=sourceName&&!sourceName.startsWith('/')&&
-        sourceName.split('/').every(part=>part&&part!=='.'&&part!=='..'&&!/[\\:?&#%]/.test(part));
+      const localName=isLocalRelativeAsset(sourceName);
       if (localName) {
         const filename = sourceName;
         const safeFilename = escapeHtml(filename);
