@@ -8,7 +8,7 @@ const clock=()=>new Date().toLocaleTimeString('ja-JP',{hour:'2-digit',minute:'2-
 const today=()=>{const d=new Date();return d.getFullYear()+'/'+String(d.getMonth()+1).padStart(2,'0')+'/'+String(d.getDate()).padStart(2,'0')+'('+'日月火水木金土'[d.getDay()]+')';};
 const blank=()=>({version:1,title:'トーク',self:'自分',mode:'direct',scale:120,theme:'normal',participants:[{name:'自分',avatar:''},{name:'相手',avatar:''}],items:[]});
 let doc=blank(),history=[],future=[],timer,dbCounter=0,lastPersistedCounter=0,inlineEditPending=false,loaded=false,touched=false,mediaTarget=null,drag=null;
-let selectedEntryId=null;
+let selectedEntryId=null, keyboardEntryId=null;
 let lastTap={id:null,at:0};
 // Keep repeated edits to large inline photos from multiplying memory without bound.
 function trimStack(stack){while(stack.length>1 && (stack.length>40 || stack.reduce((n,s)=>n+s.length,0)>32*1024*1024))stack.shift();}
@@ -443,6 +443,9 @@ function specialView(it){
 }
 function render(options={}){
  if(!transcript)return;
+ const focusedRow=document.activeElement?.matches?.('.editable-entry')?document.activeElement.dataset.entryId:null;
+ if(!doc.items.some(i=>i.id===selectedEntryId))selectedEntryId=null;
+ if(!doc.items.some(i=>i.id===keyboardEntryId))keyboardEntryId=doc.items[0]?.id??null;
  const oldScroll=transcript.scrollTop,atEnd=transcript.scrollHeight-transcript.scrollTop-transcript.clientHeight<125;
  if(E('conversationTitle'))E('conversationTitle').textContent=doc.title;
  if(E('settingsTitle'))E('settingsTitle').textContent=doc.title+' の設定';
@@ -465,7 +468,7 @@ function render(options={}){
   if(center){
    prev=null;
    const body=special?`<div class="entry-view">${specialView(it)}</div>${inline}`:inline;
-   html.push(`<div class="editable-entry centered-entry${selectedEntryId===it.id?' is-selected':''}" data-entry-id="${id}" data-side="system" data-entry-kind="${esc(it.entryKind||'text')}"><div class="${it.type==='date'?'date-label':special?'editor-special-center':'system'} edit-system">${body}${remove}</div>${it.type==='date'?'':`<input aria-label="時刻" class="inline-time" data-edit-time="${id}" value="${esc(it.time)}" readonly tabindex="-1">`}</div>`);
+   html.push(`<div class="editable-entry centered-entry${selectedEntryId===it.id?' is-selected':''}" tabindex="${keyboardEntryId===it.id?0:-1}" aria-describedby="entryKeyboardHelp" data-entry-id="${id}" data-side="system" data-entry-kind="${esc(it.entryKind||'text')}"><div class="${it.type==='date'?'date-label':special?'editor-special-center':'system'} edit-system">${body}${remove}</div>${it.type==='date'?'':`<input aria-label="時刻" class="inline-time" data-edit-time="${id}" value="${esc(it.time)}" readonly tabindex="-1">`}</div>`);
    continue;
   }
   const mine=it.side==='me',m=/^\d{1,2}:\d{2}$/.test(it.time)?it.time:null;
@@ -487,12 +490,13 @@ function render(options={}){
      :`<div class="entry-view">${specialView(it)}</div>`;
    balloon=view+inline;
   }
-  html.push(`<div class="editable-entry talk ${mine?'me':'you'}${selectedEntryId===it.id?' is-selected':''}" data-entry-id="${id}" data-side="${it.side}" data-entry-kind="${esc(it.entryKind||'text')}"${grouped?' data-continuation="true"':''}>${icon}<div class="message-block-with-meta">${label}<div class="balloon${kind?' media-edit':''}${special?' special-balloon':''}">${balloon}${remove}</div><div class="meta-inline">${mine?'<span class="read">既読</span>':''}<input class="inline-time" aria-label="時刻" data-edit-time="${id}" value="${esc(it.time)}" readonly tabindex="-1"></div></div></div>`);
+  html.push(`<div class="editable-entry talk ${mine?'me':'you'}${selectedEntryId===it.id?' is-selected':''}" tabindex="${keyboardEntryId===it.id?0:-1}" aria-describedby="entryKeyboardHelp" data-entry-id="${id}" data-side="${it.side}" data-entry-kind="${esc(it.entryKind||'text')}"${grouped?' data-continuation="true"':''}>${icon}<div class="message-block-with-meta">${label}<div class="balloon${kind?' media-edit':''}${special?' special-balloon':''}">${balloon}${remove}</div><div class="meta-inline">${mine?'<span class="read">既読</span>':''}<input class="inline-time" aria-label="時刻" data-edit-time="${id}" value="${esc(it.time)}" readonly tabindex="-1"></div></div></div>`);
   prev={speaker:it.speaker,side:it.side,minute:m};
  }
  transcript.innerHTML=html.length?html.join(''):'<div class="editor-empty">下の入力欄からトークを作成できます。<br>メッセージはダブルタップで編集、長押しで移動できます。<br><button type="button" id="emptyImportButton">LINE履歴（TXT/MD）を読み込む</button></div>';
  buttons();
  transcript.scrollTop=options.bottom||atEnd?transcript.scrollHeight:oldScroll;
+ if(focusedRow&&focusedRow===keyboardEntryId)focusEntry(focusedRow,false);
 }
 function addItem(type,side,content,media){
  const it={id:identifier(),type,side,content,time:type==='date'?'':clock(),speaker:side==='me'?doc.self:side==='you'?peer():'',media:media||null,previousType:'text',previousSpeaker:'',callKind:''};
@@ -684,12 +688,21 @@ function flush(el,withoutRender=false){
    refreshEntrySemantics(x);
   }}},{noRender:withoutRender});
 }
-transcript.addEventListener('focusin',e=>{if(editorNode(e.target))focusStart.set(e.target,readEdit(e.target));});
+transcript.addEventListener('focusin',e=>{
+ if(editorNode(e.target))focusStart.set(e.target,readEdit(e.target));
+ if(e.target.matches('.editable-entry'))selectEntry(e.target.dataset.entryId);
+});
 transcript.addEventListener('focusout',e=>{
  clearTimeout(typingTimer);
  const el=e.target;
  if(editorNode(el)){
+   const target=e.relatedTarget?.matches?.('.editable-entry')?e.relatedTarget:null;
+   const targetId=target?.dataset.entryId;
    flush(el);
+   // A committed inline edit can replace the row receiving focus.
+   if(targetId && !target.isConnected)queueMicrotask(()=>{
+     if(document.activeElement===document.body)focusEntry(targetId);
+   });
    if(el.isConnected && el.hasAttribute('data-edit-body')){
      const item=itemById(el.dataset.editBody);
      if(item?.type==='date')el.textContent=displayDateLabel(item.content);
@@ -727,7 +740,40 @@ transcript.addEventListener('paste',e=>{
  else{const sel=window.getSelection();if(sel?.rangeCount){const r=sel.getRangeAt(0);r.deleteContents();
  const n=document.createTextNode(t);r.insertNode(n);r.setStartAfter(n);r.collapse(true);sel.removeAllRanges();sel.addRange(r);}}
 });
+function entryRow(id){return id?transcript.querySelector(`[data-entry-id="${CSS.escape(id)}"]`):null;}
+function setKeyboardEntry(id){
+ const next=entryRow(id);if(!next)return;
+ const previous=entryRow(keyboardEntryId);
+ if(previous&&previous!==next)previous.tabIndex=-1;
+ keyboardEntryId=id;next.tabIndex=0;
+}
+function focusEntry(id,scroll=true){
+ const row=entryRow(id);if(!row)return;
+ setKeyboardEntry(id);
+ row.focus({preventScroll:!scroll});
+}
+function announceMove(id){
+ const index=doc.items.findIndex(i=>i.id===id),it=doc.items[index];
+ if(it && E('entryMoveStatus'))E('entryMoveStatus').textContent=`位置 ${index+1}/${doc.items.length}、${{me:'送信側',you:'相手側',system:'中央'}[it.side]}`;
+}
+transcript.addEventListener('keydown',e=>{
+ if(e.defaultPrevented||e.isComposing||e.altKey||e.ctrlKey||e.metaKey||!e.target.matches('.editable-entry'))return;
+ if(!['ArrowUp','ArrowDown','ArrowLeft','ArrowRight',' '].includes(e.key))return;
+ const id=e.target.dataset.entryId,index=doc.items.findIndex(i=>i.id===id);
+ if(index<0)return;
+ const vertical=e.key==='ArrowUp'||e.key==='ArrowDown',delta=e.key==='ArrowUp'||e.key==='ArrowLeft'?-1:1;
+ if(!e.shiftKey){
+  if(!vertical)return;
+  e.preventDefault();focusEntry(doc.items[index+delta]?.id);return;
+ }
+ e.preventDefault();
+ const pos=vertical?index+delta:index,zone=vertical?null:({'ArrowLeft':'you','ArrowRight':'me',' ':'system'})[e.key];
+ if(pos<0||pos>=doc.items.length||(!vertical&&!zone)||(!vertical&&doc.items[index].side===zone))return;
+ selectEntry(id);
+ if(moveEntry(id,pos,zone)){focusEntry(id);announceMove(id);}
+});
 function selectEntry(id) {
+ if(id)setKeyboardEntry(id);
  if(selectedEntryId===id)return;
  const previous=transcript.querySelector('.editable-entry.is-selected');
  if(previous)previous.classList.remove('is-selected');
@@ -800,6 +846,33 @@ function clearDrag(){
  if(drag?.row){drag.row.style.transform='';drag.row.classList.remove('is-moving');}
  if(guide)guide.remove();guide=null;drag=null;pendingPointer=null;
  document.body.classList.remove('editor-dragging');
+}
+function moveEntry(id,pos,zone){
+ const old=doc.items.findIndex(x=>x.id===id);
+ if(old<0||(zone!==null&&!['you','system','me'].includes(zone))||!Number.isInteger(pos))return false;
+ pos=Math.max(0,Math.min(pos,doc.items.length-1));
+ if(old===pos&&zone===null)return false;
+ return mutate(d=>{
+  const old=d.items.findIndex(x=>x.id===id);if(old<0)return;
+  const [it]=d.items.splice(old,1);
+  if(zone==='system'){
+   if(it.entryKind==='text'&&it.type!=='date'&&it.type!=='system'){it.previousType=it.type;it.type='system';}
+   if(it.speaker&&it.speaker!==d.self)it.previousSpeaker=it.speaker;
+    it.side='system';it.speaker='';
+  }else if(zone!==null){
+   if(it.type==='system')it.type=['text','attachment','call'].includes(it.previousType)?it.previousType:'text';
+   if(it.type==='date')it.type='text';
+   const oldSide=it.side;
+   it.side=zone;
+   // Restore original peer after moving through self or system.
+    if(zone==='me'){
+     if(oldSide==='you'&&it.speaker&&it.speaker!==d.self)it.previousSpeaker=it.speaker;
+     it.speaker=d.self;
+    }else if(oldSide!=='you'||!it.speaker||it.speaker===d.self)
+     it.speaker=ensurePeer(d,it.previousSpeaker);
+  }
+  d.items.splice(Math.max(0,Math.min(pos,d.items.length)),0,it);
+ });
 }
 function beginDrag(info){
  if(!info || drag)return;
@@ -877,28 +950,8 @@ transcript.addEventListener('pointerup',e=>{
  if(pos<0)pos=others.length;
  clearDrag();
  if(!moved){selectEntry(id);return;}
- selectedEntryId=null;
- mutate(d=>{
-  const old=d.items.findIndex(x=>x.id===id);if(old<0)return;
-  const [it]=d.items.splice(old,1);
-  if(zone==='system'){
-   if(it.entryKind==='text'&&it.type!=='date'&&it.type!=='system'){it.previousType=it.type;it.type='system';}
-   if(it.speaker&&it.speaker!==d.self)it.previousSpeaker=it.speaker;
-    it.side='system';it.speaker='';
-  }else{
-   if(it.type==='system')it.type=['text','attachment','call'].includes(it.previousType)?it.previousType:'text';
-   if(it.type==='date')it.type='text';
-   const oldSide=it.side;
-   it.side=zone;
-   // Restore original peer after moving through self or system.
-    if(zone==='me'){
-     if(oldSide==='you'&&it.speaker&&it.speaker!==d.self)it.previousSpeaker=it.speaker;
-     it.speaker=d.self;
-    }else if(oldSide!=='you'||!it.speaker||it.speaker===d.self)
-     it.speaker=ensurePeer(d,it.previousSpeaker);
-  }
-  d.items.splice(Math.max(0,Math.min(pos,d.items.length)),0,it);
- });
+ selectEntry(null);
+ moveEntry(id,pos,zone);
 });
 transcript.addEventListener('pointercancel',clearDrag);
 render();restorePromise=restore();

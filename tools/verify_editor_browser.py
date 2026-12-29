@@ -13,6 +13,110 @@ class QuietHandler(SimpleHTTPRequestHandler):
 
 def project(page):
     return page.evaluate("window.talkEditor.getProject()")
+def keyboard_reorder(browser,url):
+    context=browser.new_context(viewport={"width":390,"height":844})
+    page=context.new_page()
+    page.goto(url,wait_until="load")
+    page.wait_for_function("!!window.talkEditor")
+    page.evaluate("""() => window.talkEditor.replaceProject({
+      version:1,title:'Keyboard',self:'自分',mode:'direct',participants:[{name:'自分'},{name:'相手'}],
+      items:[{id:'row-aaa',type:'text',side:'you',speaker:'相手',content:'A',time:'12:00'},
+             {id:'row-bbb',type:'text',side:'me',speaker:'自分',content:'B',time:'12:01'},
+             {id:'row-ccc',type:'date',side:'system',content:'2026/12/29(火)'}]
+    })""")
+    row=lambda id:page.locator(f'[data-entry-id="{id}"]')
+    ids=lambda:[i["id"] for i in project(page)["items"]]
+    focused=lambda:page.evaluate("document.activeElement.dataset.entryId")
+    assert page.locator('.editable-entry[tabindex="0"]').count()==1
+    row('row-aaa').focus()
+    page.keyboard.press('ArrowDown');assert focused()=='row-bbb'
+    page.keyboard.press('Shift+ArrowUp')
+    assert ids()==['row-bbb','row-aaa','row-ccc'] and focused()=='row-bbb'
+    page.keyboard.press('Shift+ArrowUp') # no-op at top
+    page.keyboard.press('Control+z')
+    assert ids()==['row-aaa','row-bbb','row-ccc'] and focused()=='row-bbb'
+    page.keyboard.press('Control+Shift+z')
+    assert ids()==['row-bbb','row-aaa','row-ccc'] and focused()=='row-bbb'
+    row('row-aaa').focus()
+    page.keyboard.press('Shift+ArrowRight')
+    it=project(page)['items'][1]
+    assert it['side']=='me' and it['type']=='text' and it['speaker']=='自分'
+    page.keyboard.press('Control+z')
+    assert project(page)['items'][1]['side']=='you' and focused()=='row-aaa'
+    page.keyboard.press('Shift+Space')
+    it=project(page)['items'][1]
+    assert it['side']=='system' and it['type']=='system' and it['previousSpeaker']=='相手'
+    page.keyboard.press('Shift+ArrowLeft')
+    it=project(page)['items'][1]
+    assert it['side']=='you' and it['type']=='text' and it['speaker']=='相手'
+    assert page.locator('#entryMoveStatus').inner_text()
+    # Focusout can replace the intended target. Keyboard movement must start
+    # from the currently attached row, not the stale DOM node.
+    row('row-bbb').locator('[data-edit-body]').dblclick()
+    page.locator('[data-edit-body="row-bbb"]').fill('B edit')
+    row('row-aaa').focus()
+    page.wait_for_function("document.activeElement.dataset.entryId==='row-aaa'")
+    assert project(page)['items'][0]['content']=='B edit'
+    page.keyboard.press('Shift+ArrowDown')
+    assert ids()==['row-bbb','row-ccc','row-aaa'] and focused()=='row-aaa'
+    assert project(page)['items'][1]['type']=='date'
+    # Require the existing CAS pair and completed read transaction, plus the
+    # app's save acknowledgement (not only the raw request success).
+    expected=project(page)
+    page.wait_for_function("""async expected => {
+      const db=await new Promise((ok,fail)=>{const r=indexedDB.open('line-style-editor-cache',1);r.onsuccess=()=>ok(r.result);r.onerror=()=>fail(r.error)});
+      try{return await new Promise((ok,fail)=>{
+        const t=db.transaction('document','readonly'),s=t.objectStore('document');
+        const a=s.get('active'),p=s.get('active-protected'),r=s.get('active-revision');
+        t.oncomplete=()=>ok(!!a.result&&a.result===p.result&&!!r.result&&JSON.stringify(JSON.parse(a.result))===JSON.stringify(expected));
+        t.onabort=()=>fail(t.error);
+      })}finally{db.close()}
+    }""",arg=expected)
+    page.wait_for_function("""() => document.querySelector('#sourceStatus').textContent==='ブラウザ内に自動保存しました' &&
+      window.dispatchEvent(new Event('beforeunload',{cancelable:true}))""")
+    try:
+        page.reload(wait_until='load')
+        page.wait_for_function("window.talkEditor?.getProject().items.length===3")
+    except Exception:
+        print("KEYBOARD_RELOAD_DIAGNOSTICS",page.evaluate("""async () => {
+          const names=(await indexedDB.databases()).map(d=>d.name);
+          const info={itemCount:window.talkEditor?.getProject().items.length,
+            status:document.querySelector('#sourceStatus')?.textContent,databases:names};
+          if(!names.includes('line-style-editor-cache'))return info;
+          const db=await new Promise((ok,fail)=>{const r=indexedDB.open('line-style-editor-cache',1);r.onsuccess=()=>ok(r.result);r.onerror=()=>fail(r.error)});
+          try{return await new Promise((ok,fail)=>{
+            const t=db.transaction('document','readonly'),s=t.objectStore('document');
+            const a=s.get('active'),p=s.get('active-protected'),r=s.get('active-revision');
+            t.oncomplete=()=>ok({...info,activeCount:a.result?JSON.parse(a.result).items.length:null,pairEqual:a.result===p.result,revision:!!r.result});
+            t.onabort=()=>fail(t.error);
+          })}finally{db.close()}
+        }"""),flush=True)
+        raise
+    assert ids()==['row-bbb','row-ccc','row-aaa']
+    assert project(page)==expected
+    # Legacy side normalization is part of pointer semantics even when a
+    # drag stays in the same zone and at the same index.
+    page.evaluate("""() => window.talkEditor.replaceProject({
+      version:1,title:'Pointer edge',self:'自分',mode:'direct',participants:[{name:'自分'},{name:'相手'}],
+      items:[{id:'row-blank',type:'text',side:'you',speaker:'',content:'Blank peer',time:'12:00'},
+             {id:'row-center',type:'text',side:'system',speaker:'',content:'Center text',time:'12:01'}]
+    })""")
+    assert project(page)['items'][0]['speaker']==''
+    def same_zone_drag(id, fraction):
+        # Same native handler as actual mouse drag; hold Y to keep position.
+        body=row(id).locator('[data-edit-body]')
+        box=body.bounding_box();chat=page.locator('#chatContainer').bounding_box()
+        x,y=box['x']+box['width']/2,box['y']+box['height']/2
+        page.mouse.move(x,y);page.mouse.down()
+        page.mouse.move(chat['x']+chat['width']*fraction,y+1,steps=5)
+        page.mouse.up()
+    same_zone_drag('row-blank',.15)
+    assert project(page)['items'][0]['speaker']=='相手'
+    same_zone_drag('row-center',.55)
+    assert project(page)['items'][1]['type']=='system'
+    context.close()
+    print("KEYBOARD_REORDER_FOCUS_UNDO_PERSIST_PASS")
+
 def main():
     # A file:// document can get an opaque/ephemeral Chromium origin on reload.
     # Serve the real app on a stable localhost origin as the persistence test does.
@@ -23,6 +127,7 @@ def main():
     url=f"http://127.0.0.1:{server.server_port}/index.html"
     with sync_playwright() as p:
         browser=p.chromium.launch(args=["--no-sandbox","--disable-dev-shm-usage"])
+        keyboard_reorder(browser,url)
         for width in [320,390,768]:
             context=browser.new_context(viewport={"width":width,"height":844},accept_downloads=True)
             page=context.new_page()
