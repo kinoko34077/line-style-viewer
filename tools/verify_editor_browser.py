@@ -117,6 +117,47 @@ def keyboard_reorder(browser,url):
     context.close()
     print("KEYBOARD_REORDER_FOCUS_UNDO_PERSIST_PASS")
 
+def fallback_icon_privacy(browser,url):
+    # Exercise the actual TXT input when editor.js fails to load. Intercept
+    # every non-app request: the test must never disclose any source URL.
+    context=browser.new_context()
+    try:
+        page=context.new_page()
+        external=[]
+        from urllib.parse import urlsplit
+        origin=urlsplit(url)
+        def route_request(route):
+            target=urlsplit(route.request.url)
+            if (target.scheme,target.netloc)!=(origin.scheme,origin.netloc):
+                external.append(route.request.url)
+                route.abort()
+            elif target.path.endswith('/editor.js'):
+                route.abort()
+            else:
+                route.continue_()
+        page.route("**/*",route_request)
+        page.goto(url,wait_until="load")
+        assert page.evaluate("typeof window.talkEditor==='undefined'")
+        # The app already declares a web font; all baseline external requests
+        # were intercepted and aborted. Only requests induced by TXT import
+        # are in scope for this regression.
+        external.clear()
+        source=("# user: kino\n"
+                "# icon: taro=https://example.test/icon.png?token=not-real\n"
+                "# icon: hanako=./icon.svg\n"
+                "22:09\tkino\tself\n22:10\ttaro\thello\n22:11\thanako\tlocal")
+        page.set_input_files("#fileInput",{"name":"avatar-privacy.txt",
+            "mimeType":"text/plain","buffer":source.encode()})
+        icons=page.locator(".talk.you img.icon")
+        icons.nth(1).wait_for()
+        assert [icons.nth(i).get_attribute("src") for i in range(2)]==[
+            "./default/default-icon.png","./icon.svg"]
+        page.wait_for_function("Array.from(document.querySelectorAll('.talk.you img.icon')).every(i=>i.complete&&i.naturalWidth>0)")
+        assert external==[],external
+        print("FALLBACK_ICON_PRIVACY_PASS",flush=True)
+    finally:
+        context.close()
+
 def main():
     # A file:// document can get an opaque/ephemeral Chromium origin on reload.
     # Serve the real app on a stable localhost origin as the persistence test does.
@@ -127,6 +168,7 @@ def main():
     url=f"http://127.0.0.1:{server.server_port}/index.html"
     with sync_playwright() as p:
         browser=p.chromium.launch(args=["--no-sandbox","--disable-dev-shm-usage"])
+        fallback_icon_privacy(browser,url)
         keyboard_reorder(browser,url)
         for width in [320,390,768]:
             context=browser.new_context(viewport={"width":width,"height":844},accept_downloads=True)

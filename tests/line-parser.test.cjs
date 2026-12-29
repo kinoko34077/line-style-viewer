@@ -751,3 +751,33 @@ test('complete quoted body keeps embedded date and timestamp-shaped lines in the
  assert.equal(parsed.items[2].name,'B');
  assert.equal(parsed.items[2].content,'実際の2件目');
 });
+
+test('fallback avatars render only safe local paths or raster data while preserving parsed metadata', () => {
+  const cases = [
+    ['https://example.test/icon.png?token=a=b', './default/default-icon.png'],
+    ['//example.test/icon.png', './default/default-icon.png'],
+    ['/other/icon.png', './default/default-icon.png'],
+    ['..\\icon.png', './default/default-icon.png'],
+    ['../icon.png', './default/default-icon.png'],
+    ['%2e%2e/icon.png', './default/default-icon.png'],
+    ['ht\ttps://example.test/icon.png', './default/default-icon.png'],
+    ['icons/a.png?token=x', './default/default-icon.png'],
+    ['data:image/svg+xml;base64,PHN2Zz4=', './default/default-icon.png'],
+    ['data:text/html;base64,QQ==', './default/default-icon.png'],
+    ['./icon.svg', './icon.svg'],
+    ['icons/a.png', 'icons/a.png'],
+    ['data:image/png;base64,QQ==', 'data:image/png;base64,QQ==']
+  ];
+  for (const [source, expected] of cases) {
+    const parser = loadParser();
+    const parsed = parser.parseText('# icon: taro=' + source + '\n22:10\ttaro\thello');
+    assert.equal(parsed.meta.icons.taro, source, 'metadata ' + source);
+    parser.renderChat(parsed);
+    const html = parser.document.getElementById('chatContainer').innerHTML;
+    assert.equal(/class="icon" src="([^"]*)"/.exec(html)?.[1], expected, source);
+  }
+  const parser = loadParser();
+  const parsed = parser.parseText('# icon: ./icon.svg\n# icon: taro=https://example.test/icon.png\n22:10\ttaro\thello');
+  parser.renderChat(parsed);
+  assert.match(parser.document.getElementById('chatContainer').innerHTML, /class="icon" src="\.\/icon\.svg"/);
+});
