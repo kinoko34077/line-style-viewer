@@ -31,7 +31,9 @@
       <button type="button" id="saveTxtButton">LINE形式のTXTで保存</button>
       <button type="button" id="saveJsonButton">編集プロジェクトをJSONで保存</button>
     </div>
-    <main id="chatContainer" role="log" aria-label="トーク履歴"></main>
+    <main id="chatContainer" role="log" aria-live="off" aria-label="トーク履歴"></main>
+    <p id="entryKeyboardHelp" class="editor-sr-only">上下矢印で行を選択。Shiftと上下矢印で並べ替え、Shiftと左右矢印で相手側・送信側に、Shiftとスペースで中央に移動します。</p>
+    <div id="entryMoveStatus" class="editor-sr-only" role="status"></div>
     <footer class="conversation-footer" aria-label="トーク作成">
       <button type="button" class="chrome-icon footer-plus" id="addMenuToggle" aria-label="メッセージ追加メニュー"><svg viewBox="0 0 24 24"><path d="M12 2v20M2 12h20"/></svg></button>
       <button type="button" class="chrome-icon footer-camera" id="addMediaButton" aria-label="写真・動画を追加"><svg viewBox="0 0 24 24"><path d="M3 7h5l2-3h5l2 3h4v14H3z"/><circle cx="12" cy="14" r="4"/></svg></button>
@@ -83,7 +85,7 @@
           <button type="button" id="newProjectButton" class="menu-action">新しいトークを作成</button>
           <button type="button" id="exportTxtButton" class="menu-action">LINE形式のTXTで保存</button>
           <button type="button" id="exportProjectButton" class="menu-action">JSONとして保存（画像・編集状態も保持）</button>
-          <p class="settings-note">編集内容はこのブラウザ内へ自動保存されます。原本のTXTは変更しません。別端末へ移すにはJSON保存を使用してください。</p>
+          <p class="settings-note">キーボード：上下矢印で行を選択、Shift＋上下矢印で並べ替え、Shift＋左右矢印で相手側・送信側、Shift＋スペースで中央へ。編集内容はこのブラウザ内へ自動保存されます。原本のTXTは変更しません。別端末へ移すにはJSON保存を使用してください。</p>
         </div>
       </div>
     </section>

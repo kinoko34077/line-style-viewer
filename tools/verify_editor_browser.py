@@ -40,6 +40,11 @@ def keyboard_reorder(browser,url):
     row('row-aaa').focus()
     page.keyboard.press('Shift+ArrowRight')
     it=project(page)['items'][1]
+    assert it['side']=='me' and it['type']=='text' and it['speaker']=='自分'
+    page.keyboard.press('Control+z')
+    assert project(page)['items'][1]['side']=='you' and focused()=='row-aaa'
+    page.keyboard.press('Shift+Space')
+    it=project(page)['items'][1]
     assert it['side']=='system' and it['type']=='system' and it['previousSpeaker']=='相手'
     page.keyboard.press('Shift+ArrowLeft')
     it=project(page)['items'][1]
@@ -62,6 +67,26 @@ def keyboard_reorder(browser,url):
     page.reload(wait_until='load')
     page.wait_for_function("window.talkEditor?.getProject().items.length===3")
     assert ids()==['row-bbb','row-ccc','row-aaa']
+    # Legacy side normalization is part of pointer semantics even when a
+    # drag stays in the same zone and at the same index.
+    page.evaluate("""() => window.talkEditor.replaceProject({
+      version:1,title:'Pointer edge',self:'自分',mode:'direct',participants:[{name:'自分'},{name:'相手'}],
+      items:[{id:'row-blank',type:'text',side:'you',speaker:'',content:'Blank peer',time:'12:00'},
+             {id:'row-center',type:'text',side:'system',speaker:'',content:'Center text',time:'12:01'}]
+    })""")
+    assert project(page)['items'][0]['speaker']==''
+    def same_zone_drag(id, fraction):
+        # Same native handler as actual mouse drag; hold Y to keep position.
+        body=row(id).locator('[data-edit-body]')
+        box=body.bounding_box();chat=page.locator('#chatContainer').bounding_box()
+        x,y=box['x']+box['width']/2,box['y']+box['height']/2
+        page.mouse.move(x,y);page.mouse.down()
+        page.mouse.move(chat['x']+chat['width']*fraction,y+1,steps=5)
+        page.mouse.up()
+    same_zone_drag('row-blank',.15)
+    assert project(page)['items'][0]['speaker']=='相手'
+    same_zone_drag('row-center',.55)
+    assert project(page)['items'][1]['type']=='system'
     context.close()
     print("KEYBOARD_REORDER_FOCUS_UNDO_PERSIST_PASS")
 
