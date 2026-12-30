@@ -546,7 +546,10 @@ async function importJson(file){
 }
 function importParsed(parsed,selfChoice,mode){
  const self=selfChoice||parsed.meta.user||'自分';
- const participants=[...new Set(parsed.items.map(i=>i.name).filter(Boolean))].map(name=>({name,avatar:''}));
+ const participants=[...new Set(parsed.items.map(i=>i.name).filter(Boolean))].map(name=>{
+  const icon=typeof safeIconSource==='function'?(safeIconSource(parsed.meta.icons?.[name])||safeIconSource(parsed.meta.icons?.default)):'';
+  return {name,avatar:icon.startsWith('data:image/')?icon:''};
+ });
  if(!participants.some(p=>p.name===self))participants.unshift({name:self,avatar:''});
  if(participants.length===1)participants.push({name:'相手',avatar:''});
  const items=parsed.items.map(i=>({id:identifier(),type:i.type,content:i.content,
